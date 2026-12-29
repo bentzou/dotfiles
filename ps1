@@ -9,59 +9,46 @@ lightgreen='\033[92m'
 default='\033[0m'
 
 ps1_branch () {
-   # print PS1-ready, truncated, colorized branch
    local br
    local max_len=30
 
-   # get git branch
    ! git branch &>/dev/null && return 1
    br="$(git branch | egrep "^\*" | cut -d' ' -f2-)"
    br="$(basename "$br")"
-   (( ${#br} > $max_len )) && br="${br:0:$max_len-2}.."
-
-   # get color depending on branch
-   if [ "$br" = "main" ] || [ "$br" = "master" ]; then
-      color="$red_b"
-   else
-      color="$green_b"
-   fi
-
-   # print colorized branch
-   echo '\['${color}'\]'${br}'\['${default}'\]'
-}
-
-ps1_virtualenv () {
-   # print python virtual environment
-   local virtualenv
-
-   # get env
-   [ -z "${VIRTUAL_ENV:-}" ] && return 1
-   virtualenv="$(basename $VIRTUAL_ENV)"
-
-   # print colorized env
-   echo '\['${green_b}'\]'"$virtualenv"'\['${default}'\]'
-}
-
-ps1_saymyname () {
-   # print my name in color
-   echo '\['${lightblue}'\]'"ben"'\['${default}'\]'
-}
-
-ps1_override () {
-   [ -n "${PS1_OVERRIDE:-}" ] && echo '\['${yellow_b}'\]'${PS1_OVERRIDE:-}'\['${default}'\]'
+   (( ${#br} > max_len )) && br="${br:0:max_len-2}.."
+   printf '%s' "${br//[[:cntrl:]]/}"
 }
 
 ps1_prefix () {
-   local override="$(ps1_override)"
-   [ -n "$override" ] && echo $override && return
+   # Keep repository/environment text out of the PS1 source. Bash expands these
+   # literal parameter references once, without executing their contents.
+   DOTFILES_PROMPT_OVERRIDE=${PS1_OVERRIDE:-}
+   DOTFILES_PROMPT_OVERRIDE=${DOTFILES_PROMPT_OVERRIDE//[[:cntrl:]]/}
+   if [[ -n $DOTFILES_PROMPT_OVERRIDE ]]; then
+      PS1='\['"$yellow_b"'\]${DOTFILES_PROMPT_OVERRIDE}\['"$default"'\]'
+      return
+   fi
 
-   # print branch if exists
-   local prefixes=$(join , $(ps1_virtualenv) $(ps1_branch))
-   [ -n "$prefixes" ] && echo $prefixes || ps1_saymyname
+   local color="$green_b"
+   DOTFILES_PROMPT_ENV=${VIRTUAL_ENV:-}
+   DOTFILES_PROMPT_ENV=${DOTFILES_PROMPT_ENV##*/}
+   DOTFILES_PROMPT_ENV=${DOTFILES_PROMPT_ENV//[[:cntrl:]]/}
+   DOTFILES_PROMPT_BRANCH=$(ps1_branch)
+   PS1=''
+   if [[ -n $DOTFILES_PROMPT_ENV ]]; then
+      PS1='\['"$green_b"'\]${DOTFILES_PROMPT_ENV}\['"$default"'\]'
+   fi
+   if [[ -n $DOTFILES_PROMPT_BRANCH ]]; then
+      [[ -z $PS1 ]] || PS1+=','
+      case "$DOTFILES_PROMPT_BRANCH" in main|master) color="$red_b";; esac
+      PS1+='\['"$color"'\]${DOTFILES_PROMPT_BRANCH}\['"$default"'\]'
+   fi
+   [[ -n $PS1 ]] || PS1='\['"$lightblue"'\]ben\['"$default"'\]'
 }
 
 ps1 () {
-   PS1="$(ps1_prefix)\[${lightblue}\] \w> \[\e[m\]"
+   ps1_prefix
+   PS1+='\['"$lightblue"'\] \w> \[\e[m\]'
 }
 
 PROMPT_COMMAND="${PROMPT_COMMAND:-:}; ps1"

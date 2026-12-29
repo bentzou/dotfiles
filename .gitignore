@@ -1,2 +1,5 @@
 # Private application settings; tracked files are safe starter configs.
 /agents/*/local/
+
+# Python regression-test bytecode
+__pycache__/
