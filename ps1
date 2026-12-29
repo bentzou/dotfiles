@@ -53,4 +53,8 @@ ps1 () {
    PS1+='\['"$lightblue"'\] \w> \[\e[m\]'
 }
 
-PROMPT_COMMAND="${PROMPT_COMMAND:-:}; ps1"
+# Also support sourcing this file on its own.
+if ! declare -F set_prompt_command >/dev/null; then
+   source "$(dirname "${BASH_SOURCE[0]}")/functions"
+fi
+set_prompt_command ps1

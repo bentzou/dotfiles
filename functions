@@ -80,8 +80,35 @@ function swap () (
 )
 
 function set_prompt_command () {
-   (( $# != 1 )) || [[ "${PROMPT_COMMAND:-}" == *"$1"* ]] && return 1
-   PROMPT_COMMAND="${PROMPT_COMMAND:-:}; $1"
+   (( $# == 1 )) || return 1
+   local entry part
+   # Check complete commands, not substrings (ps1 must not match my_ps1).
+   for entry in "${PROMPT_COMMAND[@]}"; do
+      entry=${entry//$'\n'/;}
+      while [[ -n $entry ]]; do
+         part=${entry%%;*}
+         part=${part#"${part%%[![:space:]]*}"}
+         part=${part%"${part##*[![:space:]]}"}
+         [[ $part == "$1" ]] && return 0
+         [[ $entry == *';'* ]] || break
+         entry=${entry#*;}
+      done
+   done
+   if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then
+      PROMPT_COMMAND+=("$1")
+   else
+      PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }$1"
+   fi
+}
+
+_dotfiles_add_path () {
+   case ":${PATH:-}:" in *":$1:"*) return 0;; esac
+   if [[ ${2:-} == prepend ]]; then
+      PATH="$1${PATH:+:$PATH}"
+   else
+      PATH="${PATH:+$PATH:}$1"
+   fi
+   export PATH
 }
 
 function set_terminal_title () {

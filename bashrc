@@ -22,7 +22,9 @@ fi
 
 
 # PATHS
-   export PATH="$HOME/.local/bin:$PATH:$HOME/bin:$HOME/Library/Python/2.7/bin"
+   _dotfiles_add_path "$HOME/.local/bin" prepend
+   _dotfiles_add_path "$HOME/bin"
+   _dotfiles_add_path "$HOME/Library/Python/2.7/bin"
 
 # JAVA
    export GRADLE_OPTS="-Dorg.gradle.daemon=true -Dorg.gradle.configureondemand=true -Dorg.gradle.configuration-cache=true -Dorg.gradle.caching=true"
@@ -38,7 +40,7 @@ fi
    # bash history: ignore duplicate commands, erase previous duplicates
    export HISTCONTROL=ignoredups:erasedups
    export HISTIGNORE='ll:ll *:ls'
-   export PROMPT_COMMAND="history -a; ${PROMPT_COMMAND:-}"
+   set_prompt_command "history -a"
 
    # set up the color scheme for ls
    export LSCOLORS=gxfxcxdxbxegedabagacad

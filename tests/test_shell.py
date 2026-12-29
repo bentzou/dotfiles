@@ -176,6 +176,48 @@ git checkout -q --detach
 [[ $(ps1_branch) == "detached:$(git rev-parse --short HEAD)" ]]
 ''')
 
+    def test_reloading_bashrc_does_not_duplicate_hooks_or_paths(self):
+        self.shell('''source "$REPO/bashrc"
+before_path=$PATH
+before_prompt=$PROMPT_COMMAND
+source "$REPO/bashrc"
+source "$REPO/bashrc"
+[[ $PATH == "$before_path" && $PROMPT_COMMAND == "$before_prompt" ]]
+''')
+
+    def test_prompt_registration_preserves_existing_array_hooks(self):
+        self.shell('''source "$REPO/functions"
+PROMPT_COMMAND=('my_ps1' 'another_hook')
+set_prompt_command ps1
+set_prompt_command ps1
+[[ ${#PROMPT_COMMAND[@]} == 3 && ${PROMPT_COMMAND[1]} == another_hook && ${PROMPT_COMMAND[2]} == ps1 ]] || exit 1
+PROMPT_COMMAND='my_ps1; ps1; another_hook'
+set_prompt_command ps1
+[[ $PROMPT_COMMAND == 'my_ps1; ps1; another_hook' ]]
+''')
+
+    def test_navigation_modules_register_once_when_standalone(self):
+        for module in ('uptown/uptown', 'backtothefolder/bttf'):
+            with self.subTest(module=module):
+                self.env['MODULE'] = module
+                self.shell('''bind () { :; }
+PROMPT_COMMAND=('existing_hook' 'another_hook')
+source "$REPO/modules/$MODULE"
+source "$REPO/modules/$MODULE"
+[[ ${#PROMPT_COMMAND[@]} == 3 && ${PROMPT_COMMAND[1]} == another_hook ]]
+''')
+
+    def test_interactive_reload_keeps_each_hook_once(self):
+        result = self.shell('''source "$REPO/bashrc"
+source "$REPO/bashrc"
+printf 'HOOKS:%s\\n' "${PROMPT_COMMAND[*]}"
+exit
+''', interactive=True)
+        hooks = result.stdout.split('HOOKS:', 1)[1].splitlines()[0]
+        for hook in ('ps1', 'history -a', 'set_term_to_repo',
+                     'uptown_update_path', 'bttf_update_history'):
+            self.assertEqual(hooks.count(hook), 1, hooks)
+
 
 if __name__ == "__main__":
     unittest.main()
