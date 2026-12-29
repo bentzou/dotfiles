@@ -22,7 +22,16 @@ Shell configuration for bash, git, ssh, tmux, and vim.
    theresnoplacelikehome
    ```
 
-This symlinks config files, sets bash as the default shell, sources the bashrc, and installs vim plugins.
+This supports Ubuntu and macOS. It symlinks config files, sets bash as the login
+shell, configures interactive and login shells, and installs vim plugins. macOS
+preferences are applied only on macOS. Git and curl must already be installed.
+
+Routine setup is quiet; backups, authentication prompts, and errors remain
+visible. A failed step stops setup and returns a nonzero status. You can rerun
+`theresnoplacelikehome` safely, including from outside this checkout.
+
+Setup configures applications but does not install Node, npm, or the Codex CLI.
+It reports which of those commands are missing at the end.
 
 ## What's included
 
