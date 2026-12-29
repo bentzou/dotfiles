@@ -4,123 +4,156 @@
 SOURCE_DIR="$(builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SOURCE_DIR"/functions
 
-# These functions are sourced into interactive shells, so use command to bypass
-# aliases such as mkdir='mkdir -pv' and cp='cp -i'.
 link_config () {
-   (( $# == 2 )) || return 1
-   local in_path="$1" out_path="$2" saved index=2
-   if [[ -L "$out_path" && "$in_path" == "$(readlink "$out_path")" ]]; then
-      return 0
-   fi
-   if [[ -e "$out_path" || -L "$out_path" ]]; then
-      saved="$out_path.bak"
-      while [[ -e "$saved" || -L "$saved" ]]; do
-         saved="$out_path.bak$index"
-         index=$((index + 1))
-      done
-      command mv "$out_path" "$saved" || return
-      printf 'Backed up %s to %s\n' "$out_path" "$saved"
-   fi
-   command mkdir -p "$(dirname "$out_path")" || return
-   command ln -s "$in_path" "$out_path"
-}
+   (( $# != 2 )) && return 1
 
-append_config_line () {
-   local line="$1" file="$2"
-   command touch "$file" || return
-   if ! grep -Fqx -- "$line" "$file"; then
-      printf '\n%s\n' "$line" >> "$file" || return
+   local config_name="$(basename $1)"
+   local in_path="$1"
+   local out_path="$2"
+
+   if [[ -L "$out_path" && "$in_path" == "$(readlink "$out_path")" ]]; then
+      echo "existing $config_name: $out_path -> $in_path"
+      return
    fi
+
+   if [ -f "$out_path" ] || [[ -L "$out_path" && "$in_path" != "$(readlink "$out_path")" ]]; then
+      echo -n "existing $config_name was backed up"
+      backup "$out_path"
+   fi
+
+   echo -n "new $config_name symlinked: "
+   ln -vs "$in_path" "$out_path"
 }
 
 init_bash () {
-   local platform login_shell account source_line
-   platform=$(uname -s) || return
-   account=$(id -un) || return
-   case "$platform" in
-      Darwin)
-         login_shell=$(dscl . -read "/Users/$account" UserShell) || return
-         login_shell=${login_shell##* }
-         ;;
-      Linux)
-         login_shell=$(getent passwd "$account") || return
-         login_shell=${login_shell##*:}
-         ;;
-      *) echo "Unsupported platform: $platform" >&2; return 1 ;;
-   esac
-   if [[ "$login_shell" != */bash ]]; then
-      echo "Setting login shell to /bin/bash (authentication may be required)."
-      chsh -s /bin/bash || return
-   fi
+   echo "Setting default shell to bash"
 
-   # Ubuntu terminal windows read .bashrc; login shells read .bash_profile.
-   # Keep existing profile content and load the dotfiles once in each case.
-   printf -v source_line 'source %q' "$SOURCE_DIR/bashrc"
-   # Preserve the spelling used by older setup versions to avoid duplicates.
-   if [[ -f "$HOME/.bash_profile" ]] && grep -Fqx "source '$SOURCE_DIR/bashrc'" "$HOME/.bash_profile"; then
-      source_line="source '$SOURCE_DIR/bashrc'"
-   fi
-   append_config_line "$source_line" "$HOME/.bashrc" || return
-   append_config_line 'DOTFILES_LOADED=1' "$HOME/.bashrc" || return
-   if [[ ! -e "$HOME/.bash_profile" ]]; then
-      append_config_line 'if [ -f "$HOME/.profile" ]; then source "$HOME/.profile"; fi' "$HOME/.bash_profile" || return
-   fi
-   if [[ "$platform" == Darwin ]]; then
-      append_config_line 'export BASH_SILENCE_DEPRECATION_WARNING=1' "$HOME/.bash_profile" || return
-   fi
-   # Existing profiles already source the dotfiles; preserve their contents.
-   if grep -Fqx "$source_line" "$HOME/.bash_profile"; then
-      return 0
-   fi
-   append_config_line 'if [[ $- == *i* && -z "${DOTFILES_LOADED:-}" ]]; then source "$HOME/.bashrc"; fi' "$HOME/.bash_profile"
+   {
+      local cur_shell="$(ps -p $$ | tail -1 | awk '{print $NF}')"
+      if [[ $cur_shell != *"bash" ]]; then
+         echo "setting default shell to bash"
+         chsh -s /bin/bash
+      else
+         echo "default shell is already bash"
+      fi
+
+      if [ ! -f  "$HOME/.bash_profile" ]; then
+         touch "$HOME/.bash_profile"
+         echo "new .bash_profile created"
+      else
+         echo "existing .bash_profile"
+      fi
+
+      if [[ $(uname -s) == Darwin ]]; then
+         if ! grep "export BASH_SILENCE_DEPRECATION_WARNING=1" "$HOME/.bash_profile" >/dev/null; then
+            echo "bash deprecation warning silenced"
+            echo "export BASH_SILENCE_DEPRECATION_WARNING=1" >> ~/.bash_profile
+         else
+            echo "bash deprecation warning already silenced"
+         fi
+      fi
+   } | indent
+
+   echo "Setting up bashrc"
+
+   {
+      if ! grep "source '$SOURCE_DIR/bashrc'" "$HOME/.bash_profile" >/dev/null; then
+         echo "source '$SOURCE_DIR/bashrc'" >> "$HOME/.bash_profile"
+         echo "bashrc added to bash profile"
+      else
+         echo "existing source bashrc"
+      fi
+   } | indent
 }
 
 init_git () {
-   if ! git config --global --get-all include.path | grep -Fqx "$SOURCE_DIR/gitconfig"; then
-      git config --global --add include.path "$SOURCE_DIR/gitconfig" || return
-   fi
+   echo "Setting up git"
+
+   {
+      local cur_config="$(git config --global include.path 2>/dev/null)"
+      local new_config="$SOURCE_DIR/gitconfig"
+
+      if [ -z "$cur_config" ]; then
+         echo "gitconfig added to global gitconfig"
+         git config --global include.path "$SOURCE_DIR/gitconfig"
+      else
+         echo "existing gitconfig: $new_config"
+      fi
+   } | indent
 }
 
 init_readline () {
-   link_config "$SOURCE_DIR/inputrc" "$HOME/.inputrc" || return
+   echo "Setting up inputrc"
+   link_config "$SOURCE_DIR/inputrc" "$HOME/.inputrc" | indent
 }
 
 init_ssh () {
-   link_config "$SOURCE_DIR/sshconfig" "$HOME/.ssh/config" || return
+   echo "Setting up ssh"
+   link_config "$SOURCE_DIR/sshconfig" "$HOME/.ssh/config" | indent
 }
 
 init_tmux () {
-   link_config "$SOURCE_DIR/tmuxconf" "$HOME/.tmux.conf" || return
+   echo "Setting up tmux"
+   link_config "$SOURCE_DIR/tmuxconf" "$HOME/.tmux.conf" | indent
 }
 
 init_vim () {
-   command mkdir -p "$HOME/.vim/undodir" "$HOME/.vim/autoload" "$HOME/.vim/bundle" || return
-   if [[ ! -f "$HOME/.vim/autoload/pathogen.vim" ]]; then
-      local download
-      download=$(mktemp "$HOME/.vim/autoload/pathogen.XXXXXX") || return
-      if ! curl -fLSs -o "$download" https://tpo.pe/pathogen.vim; then
-         command rm -f "$download"
-         return 1
+   echo "Setting up vim"
+   {
+      # set up directories
+      declare -a vim_dirs=("$HOME/.vim" "$HOME/.vim/undodir" "$HOME/.vim/autoload" "$HOME/.vim/bundle")
+      local vim_dir
+
+      for vim_dir in "${vim_dirs[@]}"; do
+         if [[ -d "$vim_dir" ]]; then
+            echo "existing dir: $vim_dir"
+         else
+            command mkdir -p "$vim_dir" && echo "new dir: $vim_dir"
+         fi
+      done
+
+      # install pathogen
+      if [ ! -f "$HOME/.vim/autoload/pathogen.vim" ]; then
+         curl -LSso ~/.vim/autoload/pathogen.vim https://tpo.pe/pathogen.vim
+         [ $? -eq 0 ] && echo "pathogen installed" || echo "error installing pathogen"
+      else
+         echo "existing pathogen install"
       fi
-      command mv "$download" "$HOME/.vim/autoload/pathogen.vim" || return
-   fi
-   if [[ ! -d "$HOME/.vim/bundle/kotlin-vim" ]]; then
-      git clone --quiet https://github.com/udalov/kotlin-vim.git "$HOME/.vim/bundle/kotlin-vim" || return
-   fi
-   if [[ ! -d "$HOME/.vim/bundle/fugitive" ]]; then
-      git clone --quiet https://github.com/tpope/vim-fugitive.git "$HOME/.vim/bundle/fugitive" || return
-   fi
-   link_config "$SOURCE_DIR/vimrc" "$HOME/.vimrc" || return
+
+      # download plugins
+      if [ ! -d "$HOME/.vim/bundle/kotlin-vim" ]; then
+         git clone --quiet https://github.com/udalov/kotlin-vim ~/.vim/bundle/kotlin-vim
+         [ $? -eq 0 ] && echo "kotlin-vim installed" || echo "error installing kotlin-vim"
+      else
+         echo "existing plugin: kotlin-vim"
+      fi
+
+      if [ ! -d "$HOME/.vim/bundle/fugitive" ]; then
+         git clone --quiet https://tpope.io/vim/fugitive ~/.vim/bundle/fugitive
+         [ $? -eq 0 ] && echo "fugitive installed" || echo "error installing fugitive"
+      else
+         echo "existing plugin: fugitive"
+      fi
+
+      # set up vimrc
+      link_config "$SOURCE_DIR/vimrc" "$HOME/.vimrc"
+   } | indent
 }
 
 init_ghostty () {
-   command mkdir -p "$HOME/.config/ghostty" || return
-   link_config "$SOURCE_DIR/apps/ghostty" "$HOME/.config/ghostty/config" || return
+   echo "Setting up ghostty"
+   {
+      command mkdir -p "$HOME/.config/ghostty"
+      link_config "$SOURCE_DIR/apps/ghostty" "$HOME/.config/ghostty/config"
+   } | indent
 }
 
 init_ccstatusline () {
-   command mkdir -p "$HOME/.config/ccstatusline" || return
-   link_config "$SOURCE_DIR/apps/ccstatusline/settings.json" "$HOME/.config/ccstatusline/settings.json" || return
+   echo "Setting up ccstatusline"
+   {
+      command mkdir -p "$HOME/.config/ccstatusline"
+      link_config "$SOURCE_DIR/apps/ccstatusline/settings.json" "$HOME/.config/ccstatusline/settings.json"
+   } | indent
 }
 
 # Keep application-written/account-specific settings out of tracked files.
@@ -131,32 +164,36 @@ link_private_config () {
    chmod 700 "$(dirname "$private_config")" || return
    if [[ ! -e "$private_config" ]]; then
       if [[ -e "$live_config" ]]; then
-         command cp -pL "$live_config" "$private_config" || return
+         cp -pL "$live_config" "$private_config" || return
       else
-         command cp "$starter" "$private_config" || return
+         cp "$starter" "$private_config" || return
       fi
       chmod 600 "$private_config" || return
    fi
-   link_config "$private_config" "$live_config" || return
+   link_config "$private_config" "$live_config"
 }
 
 init_claude () {
-   command mkdir -p "$HOME/.claude/agents" || return
-   link_private_config "$SOURCE_DIR/agents/claude/settings.json" "$SOURCE_DIR/agents/claude/local/settings.json" "$HOME/.claude/settings.json" || return
-   link_config "$SOURCE_DIR/agents/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md" || return
-   link_private_config "$SOURCE_DIR/agents/claude/agents/code-reviewer.md" "$SOURCE_DIR/agents/claude/local/agents/code-reviewer.md" "$HOME/.claude/agents/code-reviewer.md" || return
-   link_private_config "$SOURCE_DIR/agents/claude/agents/system-architect.md" "$SOURCE_DIR/agents/claude/local/agents/system-architect.md" "$HOME/.claude/agents/system-architect.md" || return
+   echo "Setting up claude"
+   {
+      command mkdir -p "$HOME/.claude/agents"
+      link_private_config "$SOURCE_DIR/agents/claude/settings.json" "$SOURCE_DIR/agents/claude/local/settings.json" "$HOME/.claude/settings.json"
+      link_config "$SOURCE_DIR/agents/claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+      link_private_config "$SOURCE_DIR/agents/claude/agents/code-reviewer.md" "$SOURCE_DIR/agents/claude/local/agents/code-reviewer.md" "$HOME/.claude/agents/code-reviewer.md"
+      link_private_config "$SOURCE_DIR/agents/claude/agents/system-architect.md" "$SOURCE_DIR/agents/claude/local/agents/system-architect.md" "$HOME/.claude/agents/system-architect.md"
+   } | indent
 }
 
 # Shared defaults are the system layer; application writes stay in the user layer.
 init_codex () {
+   echo "Setting up codex"
    local shared_config="$SOURCE_DIR/agents/codex/config.toml"
    local private_config="$SOURCE_DIR/agents/codex/local/config.toml"
    local live_config="$HOME/.codex/config.toml"
    local system_config="/etc/codex/config.toml"
 
    if [[ -L "$system_config" && "$(readlink "$system_config")" == "$shared_config" ]]; then
-      :
+      echo "existing shared Codex config: $system_config -> $shared_config"
    elif [[ -e "$system_config" || -L "$system_config" ]]; then
       echo "Existing $system_config preserved; move it aside before installing shared Codex defaults." >&2
       return 1
@@ -173,56 +210,58 @@ init_codex () {
    chmod 700 "$(dirname "$private_config")" || return
    if [[ ! -e "$private_config" ]]; then
       if [[ -e "$live_config" ]]; then
-         command cp -pL "$live_config" "$private_config" || return
+         cp -pL "$live_config" "$private_config" || return
       else
          (umask 077; printf '%s\n' '# Private and laptop-specific overrides. Shared defaults: /etc/codex/config.toml' > "$private_config") || return
       fi
    fi
    chmod 600 "$private_config" || return
-   link_config "$private_config" "$live_config" || return
+   link_config "$private_config" "$live_config"
 }
 
 init_macos_defaults () {
    [[ $(uname -s) == Darwin ]] || return 0
-   defaults write com.google.Chrome NSUserKeyEquivalents '{
-       "Close Tab" = "^w";
-       "Close Window" = "^$w";
-       "New Incognito Window" = "^$n";
-       "New Tab" = "^t";
-       "New Window" = "^n";
-       "Open Location..." = "^l";
-       "Reopen Closed Tab" = "^$t";
-   }'
+   echo "Setting up macOS defaults"
+   {
+      defaults write com.google.Chrome NSUserKeyEquivalents '{
+          "Close Tab" = "^w";
+          "Close Window" = "^$w";
+          "New Incognito Window" = "^$n";
+          "New Tab" = "^t";
+          "New Window" = "^n";
+          "Open Location..." = "^l";
+          "Reopen Closed Tab" = "^$t";
+      }'
+      echo "keyboard shortcuts set for Chrome"
+   } | indent
 }
 
 init_hushlogin () {
-   command touch "$HOME/.hushlogin"
+   echo "Setting up hushlogin"
+
+   if [ ! -f "$HOME/.hushlogin" ]; then
+      touch "$HOME/.hushlogin"
+   else
+      echo "existing .hushlogin"
+   fi | indent
 }
 
 theresnoplacelikehome () {
-   local step
-   for step in git curl; do
-      if ! command -v "$step" >/dev/null 2>&1; then
-         printf 'Setup requires %s; install it and rerun setup.\n' "$step" >&2
-         return 1
-      fi
-   done
-   echo "Setting up dotfiles..."
    git -C "$SOURCE_DIR" submodule update --init --quiet || return
-   for step in init_bash init_hushlogin init_readline init_git init_tmux init_vim \
-      init_claude init_codex init_ghostty init_ccstatusline init_macos_defaults; do
-      "$step" || { printf 'Setup failed: %s\n' "$step" >&2; return 1; }
-   done
 
-   source "$SOURCE_DIR/bashrc" || return
-   echo "Dotfiles configured."
-   local missing=()
-   for step in node npm codex; do
-      command -v "$step" >/dev/null 2>&1 || missing+=("$step")
-   done
-   if (( ${#missing[@]} )); then
-      printf 'Not installed (configuration only): %s\n' "${missing[*]}"
-   fi
+   init_bash
+   init_hushlogin
+   init_readline
+   init_git
+   init_tmux
+   init_vim
+   init_claude
+   init_codex
+   init_ghostty
+   init_ccstatusline
+   init_macos_defaults
+
+   source "$HOME/.bash_profile"
 }
 
 theresnoplacelikedocker () {
