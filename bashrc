@@ -22,7 +22,7 @@ fi
 
 
 # PATHS
-   export PATH=$PATH:$HOME/bin:$HOME/Library/Python/2.7/bin
+   export PATH="$HOME/.local/bin:$PATH:$HOME/bin:$HOME/Library/Python/2.7/bin"
 
 # JAVA
    export GRADLE_OPTS="-Dorg.gradle.daemon=true -Dorg.gradle.configureondemand=true -Dorg.gradle.configuration-cache=true -Dorg.gradle.caching=true"
