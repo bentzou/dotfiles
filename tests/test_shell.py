@@ -87,6 +87,84 @@ _pg
 ''')
         self.assertFalse((self.cwd / "PG_RAN").exists())
 
+    def test_missing_parent_never_moves_current_directory_file(self):
+        (self.cwd / "victim").write_text("original")
+        self.shell('''source "$REPO/functions"
+if backup missing/victim; then exit 1; fi
+if abspath missing/victim; then exit 1; fi
+if path missing/victim; then exit 1; fi
+''')
+        self.assertEqual((self.cwd / "victim").read_text(), "original")
+        self.assertFalse((self.cwd / "victim.bak").exists())
+
+    def test_backup_preserves_existing_and_dangling_destinations(self):
+        (self.cwd / "two words").write_text("original")
+        (self.cwd / "two words.bak").symlink_to("missing")
+        self.shell('source "$REPO/functions"; backup "two words"')
+        self.assertTrue((self.cwd / "two words.bak").is_symlink())
+        self.assertEqual((self.cwd / "two words.bak2").read_text(), "original")
+
+
+    def test_file_helpers_preserve_trailing_newlines_and_leading_dashes(self):
+        (self.cwd / "name").write_text("untouched")
+        (self.cwd / "name\n").write_text("newline")
+        (self.cwd / "-second").write_text("second")
+        self.shell('''source "$REPO/functions"
+swap $'name\\n' -second || exit
+backup $'name\\n'
+''')
+        self.assertEqual((self.cwd / "name").read_text(), "untouched")
+        self.assertEqual((self.cwd / "name\n.bak").read_text(), "second")
+        self.assertEqual((self.cwd / "-second").read_text(), "newline")
+
+    def test_swap_success_and_same_file(self):
+        (self.cwd / "first").write_text("one")
+        (self.cwd / "second").write_text("two")
+        self.shell('''source "$REPO/functions"
+swap first second || exit
+swap first first
+''')
+        self.assertEqual((self.cwd / "first").read_text(), "two")
+        self.assertEqual((self.cwd / "second").read_text(), "one")
+        self.assertEqual(list(self.cwd.glob('.dotfiles-swap.*')), [])
+
+    def test_swap_recovers_from_each_failed_move(self):
+        for failed_move in (1, 2, 3):
+            with self.subTest(failed_move=failed_move):
+                (self.cwd / "first").write_text("one")
+                (self.cwd / "second").write_text("two")
+                self.env['FAILED_MOVE'] = str(failed_move)
+                self.shell('''source "$REPO/functions"
+calls=0
+_dotfiles_move () {
+   ((calls+=1))
+   (( calls != FAILED_MOVE )) || return 1
+   command mv -- "$1" "$2"
+}
+if swap first second; then exit 1; fi
+''')
+                self.assertEqual((self.cwd / "first").read_text(), "one")
+                self.assertEqual((self.cwd / "second").read_text(), "two")
+                self.assertEqual(list(self.cwd.glob('.dotfiles-swap.*')), [])
+
+    def test_swap_reports_preserved_file_if_rollback_fails(self):
+        (self.cwd / "first").write_text("one")
+        (self.cwd / "second").write_text("two")
+        result = self.shell('''source "$REPO/functions"
+calls=0
+_dotfiles_move () {
+   ((calls+=1))
+   (( calls == 1 )) || return 1
+   command mv -- "$1" "$2"
+}
+if swap first second; then exit 1; fi
+''')
+        self.assertEqual((self.cwd / "second").read_text(), "two")
+        saved = list(self.cwd.glob('.dotfiles-swap.*/file'))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0].read_text(), "one")
+        self.assertIn(str(saved[0]), result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

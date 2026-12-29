@@ -1,52 +1,83 @@
 #!/bin/bash
 
-function abspath () { 
-   # purpose: prints the full path of the argument filename
-
+function abspath () (
    (( $# == 1 )) || return 1
+   local filename="$1" parent
+   # Normalize trailing separators without turning / into an empty path.
+   while [[ $filename != / && $filename == */ ]]; do filename=${filename%/}; done
+   [[ $filename == */* ]] || filename="./$filename"
+   parent=${filename%/*}
+   [[ -n $parent ]] || parent=/
+   CDPATH= builtin cd -- "$parent" || return
+   printf '%s/%s\n' "${PWD%/}" "${filename##*/}"
+)
 
-   echo "$(builtin cd "$(dirname "$1")"; builtin pwd)/$(basename "$1")";
+# mv -n may return success when it skips an existing destination. Check that
+# the source actually moved, and bypass interactive aliases in sourced shells.
+_dotfiles_move () {
+   [[ ! -e $2 && ! -L $2 ]] || {
+      printf 'error: destination already exists: %s\n' "$2" >&2
+      return 1
+   }
+   command mv -n -- "$1" "$2" || return
+   [[ ! -e $1 && ! -L $1 ]] || {
+      printf 'error: file was not moved: %s\n' "$1" >&2
+      return 1
+   }
 }
 
 function backup () {
-   # purpose: adds suffix to file or directory
-   # usage: backup <file|directory> [suffix=bak]
-   # example: backup myfile
-
    (( $# == 1 || $# == 2 )) || return 1
-
-   local suffix=${2:-bak}
-   local in_path="$(builtin cd "$(dirname "$1")"; builtin pwd)/$(basename "$1")"
-   local out_path="$in_path.$suffix"
-   local index=2
-
-   local base_path="$out_path"
-   while [[ -f "$out_path" || -d "$out_path" ]]; do
+   local suffix=${2:-bak} in_path out_path base_path index=2
+   # A sentinel preserves trailing newlines in filenames during substitution.
+   in_path=$(abspath "$1" && printf '.') || return
+   in_path=${in_path%$'\n.'}
+   out_path="$in_path.$suffix"
+   base_path=$out_path
+   while [[ -e $out_path || -L $out_path ]]; do
       out_path="${base_path}${index}"
       (( index++ ))
    done
-
-   mv -iv "$in_path" "$out_path"
+   _dotfiles_move "$in_path" "$out_path" || return
+   printf '%s -> %s\n' "$in_path" "$out_path"
 }
 
-function swap () {
-   # purpose: swap two files
-   # usage: swap <file1> <file2>
-
+function swap () (
+   # A subshell scopes cleanup traps without replacing the caller's traps.
    (( $# == 2 )) || return 1
+   local path1 path2 tempdir
+   path1=$(abspath "$1" && printf '.') || return
+   path1=${path1%$'\n.'}
+   path2=$(abspath "$2" && printf '.') || return
+   path2=${path2%$'\n.'}
+   [[ -f $path1 && -f $path2 ]] || {
+      printf 'error: swap requires two files\n' >&2
+      return 1
+   }
+   [[ $path1 -ef $path2 ]] && return 0
 
-   local path1="$(abspath "$1")"
-   local path2="$(abspath "$2")"
+   tempdir=$(mktemp -d "${path1%/*}/.dotfiles-swap.XXXXXXXX") || return
+   trap 'if [[ -e "$tempdir/file" || -L "$tempdir/file" ]]; then
+      printf "swap interrupted; original file preserved at: %s\n" "$tempdir/file" >&2
+   else
+      command rmdir -- "$tempdir"
+   fi' EXIT
+   trap 'exit 130' INT
+   trap 'exit 143' TERM
 
-   [ ! -f "$1" ] && echo "error: $1 is not a file" && return 1
-   [ ! -f "$2" ] && echo "error: $2 is not a file" && return 1
-
-   local temppath="/tmp/$(date | md5)"
-
-   mv "$path1" "$temppath"
-   mv "$path2" "$path1"
-   mv "$temppath" "$path2"
-}
+   _dotfiles_move "$path1" "$tempdir/file" || return
+   if ! _dotfiles_move "$path2" "$path1"; then
+      _dotfiles_move "$tempdir/file" "$path1"
+      return 1
+   fi
+   if ! _dotfiles_move "$tempdir/file" "$path2"; then
+      # Restore the second file first; never overwrite it during recovery.
+      if _dotfiles_move "$path1" "$path2"; then
+         _dotfiles_move "$tempdir/file" "$path1"
+      fi
+      return 1
+   fi
+)
 
 function set_prompt_command () {
    (( $# != 1 )) || [[ "${PROMPT_COMMAND:-}" == *"$1"* ]] && return 1
@@ -104,8 +135,9 @@ function path () {
    # example: path pom.xml   # /project/pom.xml
 
    (( $# == 0 )) && pwd && return
-   for filename in "${@:1}"; do
-      echo "$(builtin cd "$(dirname "$filename")"; pwd)/$(basename "$filename")"
+   local filename
+   for filename in "$@"; do
+      abspath "$filename" || return
    done
 }
 
