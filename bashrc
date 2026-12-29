@@ -134,8 +134,9 @@ fi
 
 # GIT
 git_repo_name () {
-   local repo_dir=$(git rev-parse --show-toplevel 2>/dev/null)
-   [ -n "$repo_dir" ] && basename "$repo_dir"
+   local repo_dir
+   repo_dir=$(git rev-parse --show-toplevel 2>/dev/null) || return
+   printf '%s\n' "${repo_dir##*/}"
 }
 
 set_term_to_repo () {

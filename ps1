@@ -12,9 +12,11 @@ ps1_branch () {
    local br
    local max_len=30
 
-   ! git branch &>/dev/null && return 1
-   br="$(git branch | egrep "^\*" | cut -d' ' -f2-)"
-   br="$(basename "$br")"
+   br=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || {
+      br=$(git rev-parse --short HEAD 2>/dev/null) || return
+      br="detached:$br"
+   }
+   br=${br##*/}
    (( ${#br} > max_len )) && br="${br:0:max_len-2}.."
    printf '%s' "${br//[[:cntrl:]]/}"
 }

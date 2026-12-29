@@ -165,6 +165,17 @@ if swap first second; then exit 1; fi
         self.assertEqual(saved[0].read_text(), "one")
         self.assertIn(str(saved[0]), result.stderr)
 
+    def test_branch_prompt_handles_unborn_detached_and_non_repo(self):
+        self.shell('''source "$REPO/ps1"
+if ps1_branch; then exit 1; fi
+git init -q
+git symbolic-ref HEAD refs/heads/topic/unfinished
+[[ $(ps1_branch) == unfinished ]] || exit 1
+git -c user.name=Test -c user.email=test@example.invalid -c core.hooksPath=/dev/null commit -qm initial --allow-empty
+git checkout -q --detach
+[[ $(ps1_branch) == "detached:$(git rev-parse --short HEAD)" ]]
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
