@@ -1,13 +1,11 @@
 #!/bin/bash
 
-_complete_using () {
-   local cur="${COMP_WORDS[COMP_CWORD]}"
-   COMPREPLY=($(compgen -W "$1" -- ${cur}))
-}
-
 function _pg () {
-	local hosts="$(cut -f1 -d: $HOME/.pgpass)"
-	_complete_using "${hosts}"
+   local host cur="${COMP_WORDS[COMP_CWORD]}"
+   COMPREPLY=()
+   while IFS= read -r host; do
+      [[ $host == "$cur"* ]] && COMPREPLY+=("$host")
+   done < <(cut -f1 -d: "$HOME/.pgpass")
 }
 
 function pg () {

@@ -61,7 +61,7 @@ fi
    function _code_dirs() {
       local cur="${COMP_WORDS[COMP_CWORD]}"
       local repos="$(find "$HOME/Code" -type d -maxdepth 1 -mindepth 1 -not -path '*/\.*' | xargs basename)"
-      COMPREPLY=($(compgen -W "$repos" -- ${cur}))
+      _complete_lines "$repos"
    }
    
    complete -F _code_dirs c

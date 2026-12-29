@@ -53,6 +53,40 @@ exit
         self.assertIn('$(touch ENV_RAN)', result.stderr)
         self.assertNotIn('$(touch OVERRIDE_RAN)\x1b', result.stderr)
 
+    def test_git_completion_does_not_execute_branch(self):
+        self.init_git()
+        self.shell("git branch '$(touch${IFS}COMP_RAN)'")
+        self.shell('''source "$REPO/completions"
+COMP_WORDS=(git checkout '')
+COMP_CWORD=2
+_git
+[[ " ${COMPREPLY[*]} " == *'$(touch${IFS}COMP_RAN)'* ]]
+''')
+        self.assertFalse((self.cwd / "COMP_RAN").exists())
+
+    def test_completion_preserves_literal_candidates(self):
+        self.shell('''source "$REPO/completions"
+COMP_WORDS=(test '')
+COMP_CWORD=1
+_complete_lines $'two words\\n$(touch CANDIDATE_RAN)\\nstar*name'
+[[ ${#COMPREPLY[@]} == 3 && ${COMPREPLY[0]} == 'two words' ]] || exit 1
+[[ ${COMPREPLY[1]} == '$(touch CANDIDATE_RAN)' ]] || exit 1
+COMP_WORDS[1]='star*'
+_complete_using 'star*name' 'start'
+[[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} == 'star*name' ]]
+''')
+        self.assertFalse((self.cwd / "CANDIDATE_RAN").exists())
+
+    def test_pg_completion_is_safe_when_sourced_alone(self):
+        (self.cwd / ".pgpass").write_text('$(touch${IFS}PG_RAN):5432:db:user:password\n')
+        self.shell('''source "$REPO/pg"
+COMP_WORDS=(pg '')
+COMP_CWORD=1
+_pg
+[[ ${COMPREPLY[0]} == '$(touch${IFS}PG_RAN)' ]]
+''')
+        self.assertFalse((self.cwd / "PG_RAN").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

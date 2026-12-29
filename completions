@@ -1,16 +1,28 @@
 #!/bin/bash
 
 
-# support completion method
+# Candidates are data: compgen -W would evaluate shell expansions in them.
 _complete_using () {
-   local cur="${COMP_WORDS[COMP_CWORD]}"
-   COMPREPLY=($(compgen -W "$1" -- ${cur}))
+   local cur="${COMP_WORDS[COMP_CWORD]}" candidate
+   COMPREPLY=()
+   for candidate in "$@"; do
+      [[ $candidate == "$cur"* ]] && COMPREPLY+=("$candidate")
+   done
+   return 0
 }
 
- 
+_complete_lines () {
+   local candidate
+   local -a candidates=()
+   while IFS= read -r candidate; do
+      [[ -z $candidate ]] || candidates+=("$candidate")
+   done <<< "$1"
+   _complete_using "${candidates[@]}"
+}
+
 # BASH
 function _type() {
-   _complete_using "$(declare -F | sed -e "s/^declare -f //")"
+   _complete_lines "$(declare -F | sed -e "s/^declare -f //")"
 }
 
 
@@ -20,16 +32,16 @@ _docker_running_containers () {
 }
 
 _docker () {
-   local supported_commands="cp exec images inspect ps pull start stop"
+   local -a supported_commands=(cp exec images inspect ps pull start stop)
    if (( COMP_CWORD == 1 )); then
-      _complete_using "$supported_commands"
+      _complete_using "${supported_commands[@]}"
       return
    fi
 
    if (( COMP_CWORD == 2 )); then
       local docker_command="${COMP_WORDS[1]}"
       case "$docker_command" in
-         stop)      _complete_using "$(_docker_running_containers)";;
+         stop)      _complete_lines "$(_docker_running_containers)";;
       esac
    fi
 }
@@ -37,41 +49,41 @@ _docker () {
 
 # GIT
 _git_branches () {
-   echo -e "$(git branch | tr '*' ' ' | awk '{print $1}')"
+   git for-each-ref --format='%(refname:short)' refs/heads/
 }
 
 _git_current_branch () {
-   git branch | awk -F' ' '/^\*/ {print $2}'
+   git symbolic-ref --quiet --short HEAD
 }
 
 _git_staged_files () {
-   echo -e "$(git status --porcelain | awk '$1=="A" {print $2}')"
+   git -c core.quotepath=false diff --cached --name-only --diff-filter=A
 }
 
 _git_unstaged_files () {
-   echo -e "$(git status --porcelain | awk '$1 ~ /\?\?|M/ {print $2}')"
+   git -c core.quotepath=false ls-files --modified --others --exclude-standard
 }
 
 _git () {
-   git branch &>/dev/null || return
+   git rev-parse --git-dir &>/dev/null || return
 
-   local supported_commands="add blame branch checkout cherry-pick commit diff pull push rebase status unstage"
+   local -a supported_commands=(add blame branch checkout cherry-pick commit diff pull push rebase status unstage)
    if (( COMP_CWORD == 1 )); then
-      _complete_using "$supported_commands"
+      _complete_using "${supported_commands[@]}"
       return
    fi
 
    if (( COMP_CWORD == 2 )); then
       local git_command="${COMP_WORDS[1]}"
       case "$git_command" in
-         add)      _complete_using "$(_git_unstaged_files)";;
-         branch)   _complete_using "$(_git_branches)";;
-         checkout) _complete_using "$(_git_branches)";;
+         add)      _complete_lines "$(_git_unstaged_files)";;
+         branch)   _complete_lines "$(_git_branches)";;
+         checkout) _complete_lines "$(_git_branches)";;
          commit)   _complete_using "-m";;
          diff)     _complete_using "--cached";;
          push)     COMPREPLY="--set-upstream origin $(_git_current_branch)";;
          rebase)   _complete_using "--continue";;
-         unstage)  _complete_using "$(_git_staged_files)";;
+         unstage)  _complete_lines "$(_git_staged_files)";;
       esac
    fi
 }
@@ -87,7 +99,7 @@ _java () {
    if (( COMP_CWORD == 2 )); then
       local jar_param="${COMP_WORDS[1]}"
       case "$jar_param" in
-         "-jar")  _complete_using "$(find . -iname "*.jar")"
+         "-jar")  _complete_lines "$(find . -iname "*.jar")"
       esac
    fi
 }
@@ -96,7 +108,7 @@ _java () {
 # MAKEFILE
 _make () {
    [ -f Makefile ] || return
-   _complete_using "$(make -pnr | egrep '^[a-zA-Z0-9\-]*:' | cut -d: -f1 | grep -v Makefile)"
+   _complete_lines "$(make -pnr | egrep '^[a-zA-Z0-9\-]*:' | cut -d: -f1 | grep -v Makefile)"
 }
 
 
@@ -104,9 +116,9 @@ _make () {
 _mvn () {
    [ -f pom.xml ] || return
 
-   local supported_commands="clean compile test package install"
+   local -a supported_commands=(clean compile test package install)
    if (( COMP_CWORD == 1 )); then
-      _complete_using "$supported_commands"
+      _complete_using "${supported_commands[@]}"
       return
    fi
 
@@ -116,7 +128,7 @@ _mvn () {
 
       case "$phase" in
          install)    _complete_using "-DskipTests";;
-         *)          _complete_using "$supported_commands -DskipTests";;
+         *)          _complete_using "${supported_commands[@]}" -DskipTests;;
       esac
    fi
 }
@@ -128,14 +140,14 @@ _ssh_hosts() {
 }
 
 _ssh () {
-   _complete_using "$(_ssh_hosts)"
+   _complete_lines "$(_ssh_hosts)"
 }
 
 
 # YARN
 function _yarn () {
    [ -f package.json ] || return
-   _complete_using "$(jq -r '.scripts|keys[]' package.json | paste -s -d' ' -)"
+   _complete_lines "$(jq -r '.scripts|keys[]' package.json)"
 }
 
 
