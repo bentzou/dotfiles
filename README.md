@@ -23,8 +23,11 @@ Shell configuration for bash, git, ssh, tmux, and vim.
    ```
 
 This symlinks config files, sets bash as the default shell, sources the bashrc, and installs vim plugins.
-Setup keeps per-step status messages while suppressing Git progress output. macOS
-preferences are applied only on macOS.
+Setup groups shell, tools, agents, apps, and system configuration under their own
+headings, with aligned status columns and full symlink targets. Existing Vim
+directories and plugins share compact lists; changes and failures remain separate.
+Git progress output is suppressed.
+macOS preferences are applied only on macOS.
 
 ## What's included
 
