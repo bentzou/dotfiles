@@ -7,12 +7,16 @@ source "$SOURCE_DIR"/functions
 link_config () {
    (( $# != 2 )) && return 1
 
-   local config_name="$(basename $1)"
+   local config_name="$(basename "$2")"
    local in_path="$1"
    local out_path="$2"
+   local target="$in_path"
+   if [[ "$in_path" == "$SOURCE_DIR/"* ]]; then
+      target="dotfiles/${in_path#"$SOURCE_DIR/"}"
+   fi
 
    if [[ -L "$out_path" && "$in_path" == "$(readlink "$out_path")" ]]; then
-      echo "existing $config_name: $out_path -> $in_path"
+      printf '%-34s -> %s\n' "existing $config_name" "$target"
       return
    fi
 
@@ -21,8 +25,7 @@ link_config () {
       backup "$out_path"
    fi
 
-   echo -n "new $config_name symlinked: "
-   ln -vs "$in_path" "$out_path"
+   ln -s "$in_path" "$out_path" && printf '%-34s -> %s\n' "new $config_name symlinked" "$target"
 }
 
 init_bash () {
@@ -77,7 +80,7 @@ init_git () {
          echo "gitconfig added to global gitconfig"
          git config --global include.path "$SOURCE_DIR/gitconfig"
       else
-         echo "existing gitconfig: $new_config"
+         echo "existing gitconfig"
       fi
    } | indent
 }
@@ -106,9 +109,9 @@ init_vim () {
 
       for vim_dir in "${vim_dirs[@]}"; do
          if [[ -d "$vim_dir" ]]; then
-            echo "existing dir: $vim_dir"
+            echo "existing dir: $(basename "$vim_dir")"
          else
-            command mkdir -p "$vim_dir" && echo "new dir: $vim_dir"
+            command mkdir -p "$vim_dir" && echo "new dir: $(basename "$vim_dir")"
          fi
       done
 
@@ -193,7 +196,7 @@ init_codex () {
    local system_config="/etc/codex/config.toml"
 
    if [[ -L "$system_config" && "$(readlink "$system_config")" == "$shared_config" ]]; then
-      echo "existing shared Codex config: $system_config -> $shared_config"
+      printf '   %-34s -> %s\n' 'existing shared config.toml' 'dotfiles/agents/codex/config.toml'
    elif [[ -e "$system_config" || -L "$system_config" ]]; then
       echo "Existing $system_config preserved; move it aside before installing shared Codex defaults." >&2
       return 1
@@ -201,9 +204,10 @@ init_codex () {
       if [[ "$EUID" -eq 0 ]]; then
          command mkdir -p /etc/codex && ln -s "$shared_config" "$system_config" || return
       else
-         echo "sudo to modify $system_config"
+         echo "   sudo to modify $system_config"
          sudo mkdir -p /etc/codex && sudo ln -s "$shared_config" "$system_config" || return
       fi
+      printf '   %-34s -> %s\n' 'new shared config.toml symlinked' 'dotfiles/agents/codex/config.toml'
    fi
 
    command mkdir -p "$HOME/.codex" "$(dirname "$private_config")" || return
@@ -216,7 +220,8 @@ init_codex () {
       fi
    fi
    chmod 600 "$private_config" || return
-   link_config "$private_config" "$live_config"
+   link_config "$private_config" "$live_config" | indent
+   return "${PIPESTATUS[0]}"
 }
 
 init_macos_defaults () {
