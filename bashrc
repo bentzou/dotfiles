@@ -149,13 +149,20 @@ set_term_to_repo () {
 set_prompt_command set_term_to_repo
 
 activate () {
-   local activate_path="$(find . -name activate)"
-   if [ -f "$activate_path" ]; then
-      cmd="source $activate_path"
-      press_any_to_continue "$cmd " && $cmd
-   elif [ -f "pyproject.toml" ]; then
-      cmd="source $(poetry env info --path)/bin/activate"
-      press_any_to_continue "$cmd " && $cmd
+   local activate_path='' candidate env_dir
+   for candidate in .venv/bin/activate venv/bin/activate env/bin/activate; do
+      if [[ -f $candidate ]]; then
+         activate_path=$candidate
+         break
+      fi
+   done
+   if [[ -z $activate_path && -f pyproject.toml ]] && command -v poetry >/dev/null; then
+      if env_dir=$(poetry env info --path 2>/dev/null) && [[ -n $env_dir ]]; then
+         activate_path="$env_dir/bin/activate"
+      fi
+   fi
+   if [[ -n $activate_path && -f $activate_path ]]; then
+      press_any_to_continue "source $activate_path " && source "$activate_path"
    fi
 
    local env_path=".env"

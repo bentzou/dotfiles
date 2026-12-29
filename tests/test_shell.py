@@ -218,6 +218,35 @@ exit
                      'uptown_update_path', 'bttf_update_history'):
             self.assertEqual(hooks.count(hook), 1, hooks)
 
+    def test_activation_prefers_conventional_env_without_searching(self):
+        for name in ('.venv', 'venv', 'node_modules/dependency'):
+            folder = self.cwd / name / 'bin'
+            folder.mkdir(parents=True)
+            (folder / 'activate').write_text("SELECTED_ENV='" + name + "'\n")
+        self.shell('''source "$REPO/bashrc"
+find () { printf 'unexpected recursive search' >&2; exit 99; }
+poetry () { printf 'unexpected poetry lookup' >&2; exit 99; }
+press_any_to_continue () { return 0; }
+psql () { return 0; }
+redis-cli () { return 0; }
+activate
+[[ $SELECTED_ENV == .venv ]]
+''')
+
+    def test_activation_handles_poetry_paths_with_spaces(self):
+        folder = self.cwd / 'poetry env' / 'bin'
+        folder.mkdir(parents=True)
+        (folder / 'activate').write_text('SELECTED_ENV=poetry\n')
+        (self.cwd / 'pyproject.toml').touch()
+        self.shell('''source "$REPO/bashrc"
+poetry () { printf '%s\\n' "$PWD/poetry env"; }
+press_any_to_continue () { return 0; }
+psql () { return 0; }
+redis-cli () { return 0; }
+activate
+[[ $SELECTED_ENV == poetry ]]
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
