@@ -247,6 +247,31 @@ activate
 [[ $SELECTED_ENV == poetry ]]
 ''')
 
+    def test_code_completion_handles_many_dirs_spaces_and_literals(self):
+        names = ['alpha', 'beta', 'two words', '$(touch CODE_RAN)', '.hidden']
+        for name in names:
+            (self.cwd / 'Code' / name).mkdir(parents=True)
+        self.shell('''source "$REPO/bashrc"
+COMP_WORDS=(c '')
+COMP_CWORD=1
+_code_dirs
+[[ ${#COMPREPLY[@]} == 4 ]] || exit 1
+COMP_WORDS[1]='two'
+_code_dirs
+[[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} == 'two words' ]] || exit 1
+c "${COMPREPLY[0]}"
+[[ $PWD == "$HOME/Code/two words" ]]
+''')
+        self.assertFalse((self.cwd / "CODE_RAN").exists())
+
+    def test_code_completion_with_no_directory(self):
+        self.shell('''source "$REPO/bashrc"
+COMP_WORDS=(c '')
+COMP_CWORD=1
+_code_dirs
+[[ ${#COMPREPLY[@]} == 0 ]]
+''')
+
 
 if __name__ == "__main__":
     unittest.main()

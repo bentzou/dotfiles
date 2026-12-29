@@ -61,14 +61,20 @@ fi
    alias vi='vim'
 
    function _code_dirs() {
-      local cur="${COMP_WORDS[COMP_CWORD]}"
-      local repos="$(find "$HOME/Code" -type d -maxdepth 1 -mindepth 1 -not -path '*/\.*' | xargs basename)"
-      _complete_lines "$repos"
+      local repo
+      local -a repos=()
+      for repo in "$HOME"/Code/*/; do
+         [[ -d $repo ]] || continue
+         repo=${repo%/}
+         repo=${repo##*/}
+         [[ $repo == .* ]] || repos+=("$repo")
+      done
+      _complete_using "${repos[@]}"
    }
-   
-   complete -F _code_dirs c
 
-   function c () { cd ~/Code/${1:-}; }
+   complete -o filenames -F _code_dirs c
+
+   function c () { cd -- "$HOME/Code/${1:-}"; }
 
    # git
    alias ga="git add"
