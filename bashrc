@@ -190,11 +190,7 @@ activate () {
 
 
 # LAST FILE
-   # saves the last word from the last line of a list
-   LASTWORD=/tmp/lastword
-
-   glw () { [ -f "$LASTWORD" ] && cat "$LASTWORD" 2>/dev/null; }
-   slw () { tee >(rmcolor | egrep -v "(\.|\.\.)$" | tail -1 | rev | cut -d' ' -f1 | rev > "$LASTWORD"); }
+   source "$SOURCE_DIR"/lastword
 
 
 # FUNCTIONS
@@ -202,7 +198,7 @@ activate () {
    f () { flash_find_file "$@" | slw; }
    d () { flash_find_directory "$@" | slw; }
    g () { flash_grep "$@"; }
-   fv () { f "$@"; vl; }
+   fv () { f "$@" && vl; }
 
    # search for java class file
    fc () { (( $# == 1 )) && f "${1//.//}"; }

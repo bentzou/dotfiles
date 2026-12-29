@@ -1,0 +1,102 @@
+#!/bin/bash
+
+_dotfiles_lastword_cleanup () {
+   local status=$1
+   if [[ ${_DOTFILES_LASTWORD_OWNER:-} == "$$" &&
+         ${_DOTFILES_LASTWORD_SUBSHELL:-} == "$BASH_SUBSHELL" &&
+         -d ${_DOTFILES_LASTWORD_DIR:-} && ! -L $_DOTFILES_LASTWORD_DIR ]]; then
+      # Only remove our files, never recursively delete a caller-supplied path.
+      command rm -f -- "$_DOTFILES_LASTWORD_DIR/lastword" "$_DOTFILES_LASTWORD_DIR"/.lastword.*
+      command rmdir -- "$_DOTFILES_LASTWORD_DIR"
+   fi
+   return "$status"
+}
+
+_dotfiles_lastword_init () {
+   if [[ ${_DOTFILES_LASTWORD_OWNER:-} == "$$" &&
+         -d ${_DOTFILES_LASTWORD_DIR:-} && ! -L $_DOTFILES_LASTWORD_DIR ]]; then
+      LASTWORD="$_DOTFILES_LASTWORD_DIR/lastword"
+      return 0
+   fi
+
+   local temp_root=${TMPDIR:-/tmp} previous_trap previous_command=':'
+   [[ $temp_root == /* ]] || temp_root="$PWD/$temp_root"
+   LASTWORD=''
+   _DOTFILES_LASTWORD_DIR=$(command mktemp -d "$temp_root/dotfiles.XXXXXXXX") || return
+   _DOTFILES_LASTWORD_OWNER=$$
+   _DOTFILES_LASTWORD_SUBSHELL=$BASH_SUBSHELL
+   LASTWORD="$_DOTFILES_LASTWORD_DIR/lastword"
+   export -n LASTWORD _DOTFILES_LASTWORD_DIR _DOTFILES_LASTWORD_OWNER _DOTFILES_LASTWORD_SUBSHELL
+
+   if [[ ${_DOTFILES_LASTWORD_TRAP_OWNER:-} != "$$" ]]; then
+      previous_trap=$(trap -p EXIT)
+      if [[ -n $previous_trap ]]; then
+         # Decode only Bash's own shell-quoted trap output, not listing data.
+         previous_trap=${previous_trap% EXIT}
+         eval "previous_command=${previous_trap#trap -- }"
+      fi
+      # Both branches start with the original exit status in $?. The conditional
+      # also lets cleanup return a nonzero status safely under `set -e`.
+      trap "if _dotfiles_lastword_cleanup \"\$?\"; then
+$previous_command
+:
+else
+$previous_command
+:
+fi" EXIT
+      _DOTFILES_LASTWORD_TRAP_OWNER=$$
+      export -n _DOTFILES_LASTWORD_TRAP_OWNER
+   fi
+}
+
+glw () {
+   [[ -n ${LASTWORD:-} && -f $LASTWORD && ! -L $LASTWORD ]] || return 1
+   command cat -- "$LASTWORD" 2>/dev/null
+}
+
+slw () {
+   [[ ${_DOTFILES_LASTWORD_OWNER:-} == "$$" &&
+      -d ${_DOTFILES_LASTWORD_DIR:-} && ! -L $_DOTFILES_LASTWORD_DIR ]] || return 1
+   local pending parser status
+   pending=$(command mktemp "$_DOTFILES_LASTWORD_DIR/.lastword.XXXXXXXX") || return
+   if ! command mkfifo "$pending.pipe"; then
+      command rm -f -- "$pending"
+      return 1
+   fi
+
+   # tee preserves the output byte-for-byte. A private FIFO streams the same
+   # data to the parser; explicitly waiting works on Bash 3.2 as well as Linux.
+   command awk '
+      {
+         text = $0
+         gsub(/\033\[[0-9;]*[a-zA-Z]/, "", text)
+         if (text !~ /\.$/) {
+            sub(/^.* /, "", text)
+            last = text
+            seen = 1
+         }
+      }
+      END { if (seen) print last }
+   ' < "$pending.pipe" > "$pending" &
+   parser=$!
+   if command tee "$pending.pipe"; then
+      if wait "$parser"; then status=0; else status=$?; fi
+   else
+      status=$?
+      kill "$parser" 2>/dev/null
+      wait "$parser" 2>/dev/null
+   fi
+   if (( status == 0 )); then
+      if [[ -L $LASTWORD || -d $LASTWORD ]]; then
+         printf 'error: refusing unsafe last-file cache: %s\n' "$LASTWORD" >&2
+         status=1
+      else
+         command mv -f -- "$pending" "$LASTWORD"
+         status=$?
+      fi
+   fi
+   command rm -f -- "$pending" "$pending.pipe"
+   return "$status"
+}
+
+_dotfiles_lastword_init

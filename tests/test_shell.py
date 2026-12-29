@@ -14,15 +14,15 @@ class ShellTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.cwd = Path(self.temp.name)
         self.env = dict(PATH=os.environ["PATH"], HOME=self.temp.name,
-                        REPO=str(REPO), TERM="dumb", LC_ALL="C")
+                        REPO=str(REPO), TERM="dumb", LC_ALL="C", TMPDIR=self.temp.name)
 
-    def shell(self, script, interactive=False):
+    def shell(self, script, interactive=False, expected_status=0):
         args = [os.environ.get("TEST_BASH", "bash"), "--noprofile", "--norc"]
         if interactive:
             args += ["-i"]
         result = subprocess.run(args, input=script, text=True, cwd=self.cwd,
                                 env=self.env, capture_output=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
         return result
 
     def init_git(self):
@@ -271,6 +271,175 @@ COMP_CWORD=1
 _code_dirs
 [[ ${#COMPREPLY[@]} == 0 ]]
 ''')
+
+    def test_lastword_is_private_synchronous_and_clears_empty_results(self):
+        result = self.shell(r'''source "$REPO/lastword"
+printf '%s\n' "$_DOTFILES_LASTWORD_DIR" > "$HOME/cache-path"
+printf 'first\n\033[31msecond\033[0m\n.\n..\n' | slw > "$HOME/display"
+[[ $(glw) == second ]] || exit 1
+printf 'last\n' | slw >/dev/null
+[[ $(glw) == last ]] || exit 1
+: | slw
+[[ -f $LASTWORD && ! -s $LASTWORD ]] || exit 1
+ls -ld "$_DOTFILES_LASTWORD_DIR"
+''')
+        self.assertIn('drwx------', result.stdout)
+        self.assertEqual((self.cwd / 'display').read_bytes(),
+                         b'first\n\x1b[31msecond\x1b[0m\n.\n..\n')
+        cache = Path((self.cwd / 'cache-path').read_text().strip())
+        self.assertEqual(cache.parent, self.cwd)
+        self.assertFalse(cache.exists())
+
+    def test_lastword_reload_and_subshell_reads_keep_cache(self):
+        self.shell(r'''source "$REPO/lastword"
+before=$LASTWORD
+printf 'remembered\n' | slw >/dev/null
+source "$REPO/lastword"
+[[ $LASTWORD == "$before" && $(glw) == remembered ]] || exit 1
+(source "$REPO/lastword"; [[ $(glw) == remembered ]]) || exit 1
+[[ -d $_DOTFILES_LASTWORD_DIR && $(glw) == remembered ]]
+''')
+
+    def test_lastword_preserves_exit_handler_and_status(self):
+        self.shell(r'''trap 'printf "%s\n" "$?" > "$HOME/exit-status"; printf "quoted '\''text'\''\n" >> "$HOME/exit-hook"; exit 9' EXIT
+source "$REPO/lastword"
+source "$REPO/lastword"
+printf '%s\n' "$_DOTFILES_LASTWORD_DIR" > "$HOME/cache-path"
+set -e
+exit 7
+''', expected_status=9)
+        self.assertEqual((self.cwd / 'exit-status').read_text(), '7\n')
+        self.assertEqual((self.cwd / 'exit-hook').read_text(), "quoted 'text'\n")
+        self.assertFalse(Path((self.cwd / 'cache-path').read_text().strip()).exists())
+
+    def test_lastword_preserves_empty_and_comment_only_exit_handlers(self):
+        for handler in ("", "# no cleanup"):
+            with self.subTest(handler=handler):
+                self.env['OLD_EXIT_HANDLER'] = handler
+                result = self.shell('''trap "$OLD_EXIT_HANDLER" EXIT
+source "$REPO/lastword"
+exit 7
+''', expected_status=7)
+                self.assertEqual(result.stderr, '')
+
+    def test_lastword_refuses_symlinks(self):
+        (self.cwd / 'valuable').write_text('untouched')
+        self.shell(r'''source "$REPO/lastword"
+ln -s "$HOME/valuable" "$LASTWORD"
+if printf 'replacement\n' | slw >/dev/null; then exit 1; fi
+if glw; then exit 1; fi
+''')
+        self.assertEqual((self.cwd / 'valuable').read_text(), 'untouched')
+
+    def test_lastword_separate_shells_do_not_share_cache(self):
+        children = []
+        for word in ('first', 'second'):
+            child = subprocess.Popen(
+                [os.environ.get('TEST_BASH', 'bash'), '--noprofile', '--norc', '-c',
+                 'source "$REPO/lastword"; printf "%s\\n" "$LASTWORD"; '
+                 'printf "%s\\n" "$1" | slw >/dev/null; read -r ready; '
+                 '[[ $(glw) == "$1" ]]', 'bash', word],
+                env=self.env, cwd=self.cwd, text=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            children.append(child)
+        try:
+            paths = [Path(child.stdout.readline().strip()) for child in children]
+            self.assertNotEqual(paths[0], paths[1])
+            for child in children:
+                stdout, stderr = child.communicate('done\n', timeout=10)
+                self.assertEqual(child.returncode, 0, stdout + stderr)
+            for path in paths:
+                self.assertFalse(path.parent.exists())
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+
+    def test_fv_stops_when_cache_update_fails(self):
+        self.shell(r'''source "$REPO/bashrc"
+f () { return 1; }
+vl () { touch "$HOME/viewed"; }
+if fv anything; then exit 1; fi
+''')
+        self.assertFalse((self.cwd / 'viewed').exists())
+
+    def test_lastword_preserves_output_without_final_newline(self):
+        result = self.shell(r'''source "$REPO/lastword"
+printf 'first\nlast' | slw
+[[ $(glw) == last ]]
+''')
+        self.assertEqual(result.stdout, 'first\nlast')
+
+    def test_lastword_failed_publish_keeps_previous_value(self):
+        tools = self.cwd / 'tools'
+        tools.mkdir()
+        (tools / 'mv').write_text('#!/bin/sh\nexit 7\n')
+        (tools / 'mv').chmod(0o700)
+        self.shell(r'''source "$REPO/lastword"
+printf 'old\n' | slw >/dev/null
+PATH="$HOME/tools:$PATH"
+if printf 'new\n' | slw >/dev/null; then exit 1; fi
+[[ $(glw) == old ]] || exit 1
+# Only the published cache should remain after failure.
+shopt -s nullglob dotglob
+files=("$_DOTFILES_LASTWORD_DIR"/*)
+[[ ${#files[@]} == 1 && ${files[0]} == "$LASTWORD" ]]
+''')
+
+    def test_lastword_parser_failure_keeps_previous_value(self):
+        tools = self.cwd / 'tools'
+        tools.mkdir()
+        (tools / 'awk').write_text('#!/bin/sh\nexit 7\n')
+        (tools / 'awk').chmod(0o700)
+        self.shell(r'''source "$REPO/lastword"
+printf 'old\n' | slw >/dev/null
+PATH="$HOME/tools:$PATH"
+if printf 'new\n' | slw >/dev/null; then exit 1; fi
+[[ $(glw) == old ]]
+''')
+
+    def test_lastword_missing_tmpdir_fails_without_shared_fallback(self):
+        self.shell(r'''TMPDIR="$HOME/missing"
+if source "$REPO/lastword"; then exit 1; fi
+[[ -z $LASTWORD ]] || exit 1
+if printf 'new\n' | slw; then exit 1; fi
+''')
+
+    def test_lastword_handles_tmpdir_with_spaces_and_backslashes(self):
+        temp_root = self.cwd / 'temp with spaces\\name'
+        temp_root.mkdir()
+        self.env['TMPDIR'] = str(temp_root)
+        self.shell(r'''source "$REPO/lastword"
+printf 'file\n' | slw >/dev/null
+[[ $(glw) == file ]]
+''')
+        self.assertEqual(list(temp_root.iterdir()), [])
+
+    def test_lastword_readers_keep_old_value_until_input_finishes(self):
+        self.shell(r'''source "$REPO/lastword"
+printf 'old\n' | slw >/dev/null
+mkfifo "$HOME/input"
+slw < "$HOME/input" >/dev/null &
+writer=$!
+exec 3> "$HOME/input"
+printf 'new\n' >&3
+[[ $(glw) == old ]] || exit 1
+exec 3>&-
+wait "$writer" || exit
+[[ $(glw) == new ]]
+''')
+
+    def test_fv_views_the_newly_cached_file(self):
+        (self.cwd / 'new-file').touch()
+        self.shell(r'''source "$REPO/bashrc"
+printf 'old-file\n' | slw >/dev/null
+flash_find_file () { printf 'new-file\n'; }
+press_any_to_continue () { return 0; }
+vi () { printf '%s\n' "$1" > "$HOME/viewed"; }
+fv file
+''')
+        self.assertEqual((self.cwd / 'viewed').read_text(), 'new-file\n')
 
 
 if __name__ == "__main__":

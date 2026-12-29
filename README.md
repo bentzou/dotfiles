@@ -38,6 +38,7 @@ macOS preferences are applied only on macOS.
 - **completions** - Tab completions for git, docker, ssh, make, maven, java, and yarn
 - **inputrc** - Readline config (case-insensitive completion, show-all-if-ambiguous, Shift-Tab cycling)
 - **ps1** - Smart prompt showing git branch (red for main/master, green for feature branches), virtualenv, and working directory
+- **lastword** - Private per-shell cache for `f`, `d`, `ll`, and `lr`; updates finish before `fv`/`vl` read them, and temporary files are removed on shell exit
 - **postcd** - Auto-switches Node versions via nvm when entering directories with `.nvmrc`
 
 ### Git
@@ -149,3 +150,16 @@ To change live settings, edit the application's config or its ignored local
 file. To share a preference across machines, copy only that preference into the
 tracked starter. Starter changes do not overwrite an existing local config.
 Do not force-add `agents/*/local/` to Git.
+
+## Shell regression tests
+
+```bash
+python3 -m unittest discover -s tests -v
+bash modules/backtothefolder/bttf_test
+```
+
+The last-file cache uses Bash 3.2-compatible syntax and macOS/Linux utilities.
+It respects `TMPDIR`, reuses its private directory when Bash configuration is
+reloaded, and preserves existing exit handlers. It still extracts the last
+space-delimited word from a listing; filenames containing spaces need explicit
+handling outside these shortcuts.
